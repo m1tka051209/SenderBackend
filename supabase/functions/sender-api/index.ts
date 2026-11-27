@@ -1,22 +1,13 @@
-import { withSupabase } from "npm:@supabase/server@^1";
-
-const corsHeaders = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, apikey, content-type",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-};
+import { withSupabase } from "npm:@supabase/server@1.9.2";
+import { parsePost } from "../_shared/validation.ts";
 
 function json(data: unknown, status = 200): Response {
-  return new Response(JSON.stringify(data), {
-    status,
-    headers: { ...corsHeaders, "Content-Type": "application/json" },
-  });
+  return Response.json(data, { status });
 }
 
-const authenticatedHandler = withSupabase(
-  { auth: "user" },
-  async (req, ctx) => {
-    const userId = ctx.userClaims?.sub;
+export default {
+  fetch: withSupabase({ auth: "user" }, async (req, ctx) => {
+    const userId = ctx.userClaims?.id;
     if (typeof userId !== "string") {
       return json({ detail: "Authentication required." }, 401);
     }
@@ -35,41 +26,17 @@ const authenticatedHandler = withSupabase(
         return json({ detail: "Request body must be valid JSON." }, 400);
       }
 
-      if (!body || typeof body !== "object" || Array.isArray(body)) {
-        return json({ detail: "Invalid post payload." }, 422);
+      const post = parsePost(body);
+      if (!post) {
+        return json({
+          detail:
+            "Invalid post. Provide content (max 4096 characters), an ISO 8601 UTC scheduled_at, and one or more supported channels.",
+        }, 422);
       }
 
-      const post = body as Record<string, unknown>;
-      const channels = post.channels;
-      const allowedChannels = new Set(["telegram", "vk", "dzen"]);
-      const scheduledAt = post.scheduled_at;
-
-      if (typeof post.content !== "string" || post.content.length > 4096) {
-        return json({ detail: "content must be a string of at most 4096 characters." }, 422);
-      }
-      if (
-        typeof scheduledAt !== "string" ||
-        !(scheduledAt.endsWith("Z") || scheduledAt.endsWith("+00:00")) ||
-        !Number.isFinite(Date.parse(scheduledAt))
-      ) {
-        return json({ detail: "scheduled_at must be an ISO 8601 UTC date-time." }, 422);
-      }
-      if (
-        !Array.isArray(channels) ||
-        channels.length < 1 ||
-        !channels.every((channel) => typeof channel === "string" && allowedChannels.has(channel))
-      ) {
-        return json({ detail: "channels must contain telegram, vk, or dzen." }, 422);
-      }
-
-      const { data, error } = await ctx.supabaseAdmin
+      const { data, error } = await ctx.supabase
         .from("posts")
-        .insert({
-          content: post.content,
-          scheduled_at: scheduledAt,
-          channels,
-          user_id: userId,
-        })
+        .insert({ ...post, user_id: userId })
         .select("id,status,scheduled_at,created_at")
         .single();
 
@@ -81,10 +48,9 @@ const authenticatedHandler = withSupabase(
     }
 
     if (req.method === "GET" && path.endsWith("/api/v1/posts")) {
-      const { data, error } = await ctx.supabaseAdmin
+      const { data, error } = await ctx.supabase
         .from("posts")
         .select("id,status,scheduled_at,created_at")
-        .eq("user_id", userId)
         .order("created_at", { ascending: false });
 
       if (error) {
@@ -95,23 +61,5 @@ const authenticatedHandler = withSupabase(
     }
 
     return json({ detail: "Not found." }, 404);
-  },
-);
-
-export default {
-  async fetch(req: Request): Promise<Response> {
-    if (req.method === "OPTIONS") {
-      return new Response("ok", { headers: corsHeaders });
-    }
-    const response = await authenticatedHandler(req);
-    const headers = new Headers(response.headers);
-    for (const [key, value] of Object.entries(corsHeaders)) {
-      headers.set(key, value);
-    }
-    return new Response(response.body, {
-      status: response.status,
-      statusText: response.statusText,
-      headers,
-    });
-  },
+  }),
 };
