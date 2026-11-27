@@ -1,53 +1,53 @@
 import { parsePost } from "./validation.ts";
 
+const validPost = {
+  content: "Hello Sender",
+  scheduled_at: "2026-12-01T10:00:00Z",
+  channels: ["telegram", "vk"],
+};
+
 Deno.test("accepts a valid scheduled post", () => {
-  const post = parsePost({
-    content: "Hello Sender",
-    scheduled_at: "2026-12-01T10:00:00Z",
-    channels: ["telegram", "vk"],
-  });
+  const post = parsePost(validPost);
   if (!post) throw new Error("Expected valid post to pass validation");
   if (post.channels.length !== 2) throw new Error("Expected both channels");
 });
 
 Deno.test("rejects content longer than 4096 characters", () => {
-  const post = parsePost({
-    content: "x".repeat(4097),
-    scheduled_at: "2026-12-01T10:00:00Z",
-    channels: ["telegram"],
-  });
-  if (post !== null) throw new Error("Expected oversized content to fail");
+  if (parsePost({ ...validPost, content: "x".repeat(4097) }) !== null) {
+    throw new Error("Expected oversized content to fail");
+  }
+});
+
+Deno.test("rejects empty or whitespace-only content", () => {
+  for (const content of ["", "   ", "\n\t"]) {
+    if (parsePost({ ...validPost, content }) !== null) {
+      throw new Error("Expected empty content to fail");
+    }
+  }
 });
 
 Deno.test("rejects non-UTC scheduled times", () => {
-  const post = parsePost({
-    content: "Hello",
-    scheduled_at: "2026-12-01T10:00:00+03:00",
-    channels: ["telegram"],
-  });
-  if (post !== null) throw new Error("Expected non-UTC time to fail");
+  if (parsePost({ ...validPost, scheduled_at: "2026-12-01T10:00:00+03:00" }) !== null) {
+    throw new Error("Expected non-UTC time to fail");
+  }
 });
 
 Deno.test("rejects unsupported channels", () => {
-  const post = parsePost({
-    content: "Hello",
-    scheduled_at: "2026-12-01T10:00:00Z",
-    channels: ["telegram", "unsupported"],
-  });
-  if (post !== null) throw new Error("Expected unsupported channel to fail");
+  if (parsePost({ ...validPost, channels: ["telegram", "unsupported"] }) !== null) {
+    throw new Error("Expected unsupported channel to fail");
+  }
 });
 
-Deno.test("rejects an empty channel list", () => {
-  const post = parsePost({
-    content: "Hello",
-    scheduled_at: "2026-12-01T10:00:00Z",
-    channels: [],
-  });
-  if (post !== null) throw new Error("Expected empty channels to fail");
+Deno.test("rejects empty and duplicate channel lists", () => {
+  for (const channels of [[], ["telegram", "telegram"]]) {
+    if (parsePost({ ...validPost, channels }) !== null) {
+      throw new Error("Expected invalid channel list to fail");
+    }
+  }
 });
 
 Deno.test("rejects malformed JSON shapes", () => {
-  if (parsePost(null) !== null) throw new Error("Expected null to fail");
-  if (parsePost([]) !== null) throw new Error("Expected array to fail");
-  if (parsePost("text") !== null) throw new Error("Expected string to fail");
+  for (const value of [null, [], "text", 42]) {
+    if (parsePost(value) !== null) throw new Error("Expected malformed value to fail");
+  }
 });
